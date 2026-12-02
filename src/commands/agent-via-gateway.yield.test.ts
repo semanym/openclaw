@@ -158,6 +158,7 @@ it("prints a yielded turn's acknowledgment, then the reply its subagents settle"
       // An earlier run in the session and the child's own end are not the follow-up.
       lifecycle("other-run", main, "start"),
       chatFinal("other-run", main, "unrelated"),
+      { event: "chat", payload: { runId: "other-run", sessionKey: main, state: "aborted" } },
       lifecycle("other-run", main, "end"),
       lifecycle("child-1", "agent:main:subagent:c1", "end"),
       lifecycle("settle-1", main, "start"),
@@ -240,6 +241,19 @@ const followUpFailure = (message: string) => ({
   runId: "turn-1",
   origin: "gateway",
   error: { type: "cli_error", message },
+});
+
+it("reports Stop of the yielding run even if it arrives before the yield response", async () => {
+  const sessionKey = "agent:main:main";
+  mockYieldedGatewayTurn(
+    [{ event: "chat", payload: { runId: yieldedTurn.runId, sessionKey, state: "aborted" } }],
+    {},
+  );
+  await agentCliCommand({ message: "hi", sessionKey, json: true, timeout: "1" }, jsonRuntime);
+  const message = "The run in session agent:main:main was stopped. No follow-up reply will arrive.";
+  expect(jsonRuntime.writeJson).toHaveBeenCalledExactlyOnceWith(followUpFailure(message), 2);
+  expect(jsonRuntime.error).toHaveBeenCalledExactlyOnceWith(message);
+  expect(process.exitCode).toBe(1);
 });
 
 it.each([

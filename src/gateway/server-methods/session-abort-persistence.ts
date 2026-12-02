@@ -14,17 +14,18 @@ export function createSessionAbortPersistence(params: {
 }) {
   return (
     owner: Pick<ActiveEmbeddedRunOwner, "runId" | "sessionId" | "startedAtMs">,
-    requireYielded?: true,
+    onYieldedAbortCommitted?: () => void,
   ) =>
     persistGatewaySessionLifecycleEvent({
       sessionKey: params.sessionKey,
       agentId: params.agentId,
+      onCommitted: onYieldedAbortCommitted,
       assertCommitAllowed: () => {
         params.assertCurrent?.();
         assertAgentRunLifecycleGenerationCurrent(params.lifecycleGeneration);
       },
       expectedWriter: {
-        ...(requireYielded ? { requireYielded } : {}),
+        ...(onYieldedAbortCommitted ? { requireYielded: true } : {}),
         runId: owner.runId,
         sessionId: owner.sessionId,
         lifecycleRevision: params.lifecycleRevision,

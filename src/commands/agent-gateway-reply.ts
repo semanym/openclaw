@@ -105,6 +105,7 @@ export async function printGatewayAgentReply(
 type YieldFollowUp =
   | { kind: "reply"; payloads?: unknown[] }
   | { kind: "failed"; reason: string }
+  | { kind: "stopped" }
   | { kind: "timeout" }
   | { kind: "disconnected" };
 
@@ -154,14 +155,18 @@ export function createYieldFollower(params: {
         return;
       }
       const payload = asOptionalRecord(event.payload);
-      if (event.event === "chat") {
-        const text = payload?.state === "final" ? messageText(payload.message) : undefined;
-        if (!json && text) {
-          chatFinals.set(String(payload?.runId), text);
-        }
+      if (!payload) {
         return;
       }
-      if (event.event !== "agent" || payload?.stream !== "lifecycle") {
+      if (event.event === "chat") {
+        const text = !json && payload.state === "final" ? messageText(payload.message) : undefined;
+        if (text) {
+          chatFinals.set(String(payload.runId), text);
+        }
+        if (payload.state !== "aborted") {
+          return;
+        }
+      } else if (event.event !== "agent" || payload.stream !== "lifecycle") {
         return;
       }
       if (observe) {
@@ -217,6 +222,7 @@ export function createYieldFollower(params: {
         enabled: !json,
       });
       const done = Promise.withResolvers<YieldFollowUp>();
+      let yieldedRunId = gatewayRunId;
       const settle = async (runId: string, phase: unknown) => {
         // agent.wait's existing fields plus `payloads` (absent from a Gateway without it).
         const run = asOptionalRecord(await input.readRun(runId).catch(() => undefined));
@@ -255,7 +261,16 @@ export function createYieldFollower(params: {
       const followUp = new Set<string>();
       observe = (event) => {
         const runId = String(event.runId);
-        const phase = asOptionalRecord(event.data)?.phase;
+        if (
+          event.state === "aborted" &&
+          event.sessionKey === input.sessionKey &&
+          runId === yieldedRunId
+        ) {
+          done.resolve({ kind: "stopped" });
+          return;
+        }
+        const data = asOptionalRecord(event.data);
+        const phase = data?.phase;
         const ended = phase === "end" || phase === "error";
         if (children.has(runId) && ended) {
           childEnded = true;
@@ -267,6 +282,9 @@ export function createYieldFollower(params: {
         ) {
           followUp.add(runId);
         } else if (ended && followUp.delete(runId)) {
+          if (data?.yielded === true) {
+            yieldedRunId = runId;
+          }
           void settle(runId, phase);
         }
       };
@@ -319,11 +337,13 @@ export function createYieldFollower(params: {
         return;
       }
       const message =
-        outcome.kind === "failed"
-          ? `The follow-up reply failed: ${outcome.reason}`
-          : outcome.kind === "timeout"
-            ? `Stopped waiting after ${timeoutSeconds}s. The subagents' result will be added to ${where}.`
-            : `Stopped waiting for the subagents. Their result will still be added to ${where}.`;
+        outcome.kind === "stopped"
+          ? `The run in ${where} was stopped. No follow-up reply will arrive.`
+          : outcome.kind === "failed"
+            ? `The follow-up reply failed: ${outcome.reason}`
+            : outcome.kind === "timeout"
+              ? `Stopped waiting after ${timeoutSeconds}s. The subagents' result will be added to ${where}.`
+              : `Stopped waiting for the subagents. Their result will still be added to ${where}.`;
       if (json) {
         const failure = new Error(message);
         recordCliGatewayRunFailure(failure, gatewayRunId);

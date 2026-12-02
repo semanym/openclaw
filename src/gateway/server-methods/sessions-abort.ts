@@ -53,6 +53,7 @@ import { captureChatAbortAuthority } from "./chat-abort-authorization.js";
 import { descendantAbortError } from "./chat-abort-descendants.js";
 import { handleChatAbortRequestWithLifecycle } from "./chat-abort-handler.js";
 import { abortDormantSubagentSession } from "./chat-abort-runtime.js";
+import { broadcastChatTerminal } from "./chat-broadcast.js";
 import { respondError } from "./response.js";
 import { createSessionAbortPersistence } from "./session-abort-persistence.js";
 import { emitSessionsChanged } from "./session-change-event.js";
@@ -464,7 +465,19 @@ export const sessionAbortHandlers: GatewayRequestHandlers = {
         });
       }
       if (nativeYieldedParent) {
-        await persistSessionAbort(nativeYieldedParent, true);
+        const { runId } = nativeYieldedParent;
+        // No live runner remains to publish this terminal. A replacement writer skips it.
+        await persistSessionAbort(nativeYieldedParent, () =>
+          broadcastChatTerminal({
+            context,
+            terminalEntry: undefined,
+            runId,
+            sessionKey: canonicalKey,
+            agentId: targetAgentId,
+            state: "aborted",
+            stopReason: "rpc",
+          }),
+        );
       }
     };
     const dormant = captureDormantSubagentStop({

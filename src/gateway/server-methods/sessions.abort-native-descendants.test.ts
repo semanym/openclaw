@@ -218,7 +218,8 @@ it.each([
       return result;
     });
     const respond = vi.fn<RespondFn>();
-    const stop = Promise.resolve(stopSession(sessionKey, respond));
+    const context = abortContext();
+    const stop = Promise.resolve(stopSession(sessionKey, respond, context));
     try {
       await awaitGateBeforeSettlement(entered.promise, stop, "Stop skipped its registered harness");
       expect(respond).not.toHaveBeenCalled();
@@ -251,10 +252,13 @@ it.each([
       expect(cancel).toHaveBeenCalledOnce();
       const failures = ["failed settlement", "partial settlement"];
       expect(respond.mock.calls[0]?.[0]).toBe(!failures.includes(race));
+      const terminal = expect.objectContaining({ sessionKey, runId, state: "aborted" });
       if (race === "cancelled" || race === "partial settlement" || race === "retired owner") {
+        expect(context.broadcast).toHaveBeenCalledWith("chat", terminal, expect.anything());
         expectCancelledSession(loadSessionEntry(target), runId, { sessionId });
         expect(loadSessionEntry(target)?.lifecycleRunId).toBeUndefined();
       } else {
+        expect(context.broadcast).not.toHaveBeenCalledWith("chat", terminal, expect.anything());
         expect(loadSessionEntry(target)).toEqual(expected);
       }
     } finally {
